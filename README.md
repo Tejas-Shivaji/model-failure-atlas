@@ -1,113 +1,41 @@
-# Model-Failure Atlas
+# Model Failure Atlas
 
-### An Explainable Machine Learning Failure Investigation Workbench
+[Launch the workbench](https://tejas-shivaji.github.io/model-failure-atlas/) · [Example CSV](sample-data/sample_classification.csv) · [Input guide](docs/dataset-format.md) · [Setup](DEPLOYMENT.md)
 
-Model-Failure Atlas is a full-stack application for investigating classification model performance beyond a single aggregate score. Upload a labelled CSV, evaluate predictions, inspect data slices, explore incorrect predictions, compare two prediction columns, and save investigation summaries.
+Investigate where a classifier goes wrong. Start with a labelled CSV, identify an error pattern, inspect the affected records and compare predictions from a second model on the same rows.
 
-## What Works in This Release
+![Atlas dashboard with the bundled synthetic example](docs/dashboard.png)
 
-- CSV upload with file-size, row-count, header and encoding checks
-- Required actual/prediction label validation
-- Accuracy, weighted precision, weighted recall and weighted F1
-- Confusion matrix returned by the API
-- Categorical slices and quantile-based numeric slices
-- Incorrect-prediction explorer (first 200 rows displayed)
-- Same-dataset comparison of two prediction columns
-- Saved investigation summaries using SQLite by default
-- React + TypeScript dashboard with Plotly visualization
-- Pytest coverage for core metrics, validation and analysis
+## Try an investigation
 
-## Quick Start (Windows)
+1. Open the example. The first classifier gets 10 of 16 labels right (62.5%). Its 95% Wilson interval is 38.6% to 81.5%. A small sample leaves considerable uncertainty.
+2. Select the orange cell where the actual label is Approved and the prediction is Rejected. Inspect records 009 and 014. The row number column counts the header.
+3. Open Slices. The West group has one correct prediction in four. Treat this as a lead to investigate with more data.
+4. Open Compare. The second example column corrects six errors without introducing a new one. The exact two-sided McNemar p-value is 0.03125. The example is synthetic and the second column is intentionally perfect.
+5. Import your own CSV, configure distinct columns and run analysis. Save an investigation or download the results.
 
-**Requirements:** Python 3.11 or 3.12, Node.js 20 or newer, and Git.
+## Capabilities and limits
 
-### 1. Start the Backend
+- Confusion matrix, precision, recall, F1 and class support. Weighted averages use actual class counts. Undefined scores display as zero.
+- Accuracy intervals, counts and scores per categorical group or up to five numeric quantile bins. Ties can reduce the number of bins. Missing slice values are counted and excluded.
+- Paired comparison assumes independent observations and row-aligned labels. No multiple-testing adjustment or causal inference.
+- Search the first 200 errors. Filtered CSV exports matching preview rows. All errors exports every incorrect record from the current input. Saved snapshots contain the preview only.
+- Export JSON or print the selected view. Wide tables may need landscape orientation.
+- Runs in the browser by default. Files stay on the device. Save writes a snapshot including error examples to local storage shared by the site origin. Other apps on that origin may access stored data. Use only non-sensitive inputs. Delete saved reports from Investigations.
+- Optional local Python service with SQLite persistence. See [architecture](docs/architecture.md). No authentication, tenant isolation, model training or feature attribution.
 
-Open PowerShell in the project root:
+## Development
 
-```powershell
-cd backend
-py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-uvicorn app.main:app --reload
-```
+Use Node.js 22.18+ and run from the frontend directory.
 
-The API runs at [http://127.0.0.1:8000](http://127.0.0.1:8000).
-
-Interactive API documentation: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
-
-### 2. Start the Frontend
-
-Open a second terminal at the project root:
-
-```powershell
-cd frontend
-npm install
+```sh
+npm ci
+npm test
 npm run dev
 ```
 
-Open the local URL printed by Vite (normally [http://127.0.0.1:5173](http://127.0.0.1:5173)).
+Open http://127.0.0.1:5173. Run `npm run build` to generate the static app. See [backend instructions](backend/README.md) for local API setup.
 
-### 3. Try the Sample Dataset
+## Learning exercise
 
-Upload `sample-data/sample_classification.csv`.
-
-- Actual label: `actual`
-- Prediction: `predicted`
-- Compare with: `second_model_prediction`
-- Slice by: `age_group` or `monthly_income`
-
-The sample is synthetic and exists only to demonstrate the workflow. Its results are not evidence about real-world populations or models.
-
-## Run Tests
-
-From the project root:
-
-```powershell
-cd backend
-.\.venv\Scripts\Activate.ps1
-$env:PYTHONPATH = "."
-pytest -q
-```
-
-## Architecture
-
-- `frontend/`: React + TypeScript user interface and Plotly chart
-- `backend/app/api/`: FastAPI endpoints
-- `backend/app/services/`: CSV validation, metrics and analysis logic
-- `backend/app/models.py`: saved investigation database model
-- `backend/app/database.py`: SQLAlchemy database configuration
-- `sample-data/`: synthetic demonstration CSV
-- `docs/`: architecture and dataset contract
-
-Uploaded datasets are stored in bounded process memory (up to 8 datasets) and are lost when the backend restarts. Run one backend worker for this release.
-
-Saved investigation summaries are persisted in SQLite by default. PostgreSQL can be configured with `DATABASE_URL`; do not use SQLite or in-memory dataset storage for a multi-user production deployment without replacing the storage layer.
-
-## Important Interpretation Limits
-
-Slice comparisons are descriptive, not causal. Small groups can have unstable estimates.
-
-The application does not currently provide confidence intervals, statistical significance testing, multiple-comparison correction, fairness certification, model explainability methods such as SHAP, authentication, or multi-user isolation.
-
-Weighted classification metrics can conceal minority-class performance; inspect class-level metrics and confusion matrices before making high-stakes decisions.
-
-This tool is an investigation aid, not a model approval system.
-
-## Security and Privacy
-
-Use only datasets you are authorized to process. Do not upload sensitive personal data to an internet-hosted demo.
-
-The local demo has no authentication. Upload limits and bounded in-memory storage are guardrails, not a complete production security boundary.
-
-## Development Status
-
-**Version 1.0.0 — First Functional MVP**
-
-Deployment hardening, persistent dataset storage, authentication, class-wise metric views, confidence intervals, and production observability remain future work.
-
-## License
-
-MIT License. See `LICENSE`.
+Change the second prediction on record 002 from Rejected to Approved in a copy of the example. Predict the new paired counts before rerunning Compare. Trace the result through `frontend/src/engine.ts` and `backend/app/services/metrics.py`.

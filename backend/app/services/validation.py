@@ -1,5 +1,5 @@
 import csv
-from io import BytesIO, StringIO
+from io import StringIO
 import pandas as pd
 from app.core.config import MAX_ROWS, MAX_COLUMNS
 
@@ -16,18 +16,33 @@ def read_and_validate_csv(content: bytes) -> pd.DataFrame:
 
     try:
         header = next(csv.reader(StringIO(text)))
+    except csv.Error as exc:
+        raise DatasetValidationError('Invalid header.') from exc
     except StopIteration:
         raise DatasetValidationError("The CSV does not contain a header row.")
     if not header or all(not str(col).strip() for col in header):
         raise DatasetValidationError("The CSV header row is empty.")
     cleaned = [str(col).strip() for col in header]
+    if not all(cleaned):
+        raise DatasetValidationError('Each column needs a name.')
     if len(set(cleaned)) != len(cleaned):
         raise DatasetValidationError("Duplicate column names were found. Rename duplicate columns and retry.")
     if len(cleaned) > MAX_COLUMNS:
         raise DatasetValidationError(f"Too many columns. The limit is {MAX_COLUMNS}.")
 
     try:
-        frame = pd.read_csv(BytesIO(content))
+        reader = csv.reader(StringIO(text), strict=True)
+        next(reader)
+        rows = []
+        for record in reader:
+            if not record:
+                continue
+            if len(record) != len(cleaned):
+                raise DatasetValidationError(f"Check the column count in record {len(rows)+2}.")
+            rows.append([value.strip() or None for value in record])
+            if len(rows) > MAX_ROWS:
+                raise DatasetValidationError("Too many rows.")
+        frame = pd.DataFrame(rows, columns=cleaned)
     except Exception as exc:
         raise DatasetValidationError(f"Could not parse CSV: {exc}") from exc
 
@@ -39,6 +54,8 @@ def read_and_validate_csv(content: bytes) -> pd.DataFrame:
     return frame
 
 def validate_prediction_columns(frame: pd.DataFrame, actual: str, predicted: str):
+    if actual == predicted:
+        raise DatasetValidationError("Actual and prediction columns must be different.")
     for col in (actual, predicted):
         if col not in frame.columns:
             raise DatasetValidationError(f"Column '{col}' was not found in the uploaded dataset.")

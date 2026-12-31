@@ -23,3 +23,13 @@ def test_rejects_unknown_column():
     frame = read_and_validate_csv(b"actual,predicted\nA,A\n")
     with pytest.raises(DatasetValidationError):
         validate_prediction_columns(frame, "truth", "predicted")
+
+
+def test_actual_and_prediction_columns_must_differ():
+    import pandas as pd
+    import pytest
+    from app.services.validation import DatasetValidationError, validate_prediction_columns
+
+    frame = pd.DataFrame({"label": ["yes", "no"]})
+    with pytest.raises(DatasetValidationError, match="must be different"):
+        validate_prediction_columns(frame, "label", "label")

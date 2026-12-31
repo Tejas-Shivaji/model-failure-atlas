@@ -17,3 +17,8 @@ dist/
 Thumbs.db
 .vscode/
 .idea/
+
+.pages-release/
+*.db-shm
+*.db-wal
+*.env.local

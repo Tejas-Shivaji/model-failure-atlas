@@ -1,182 +1,789 @@
-import { useEffect, useMemo, useState } from "react";
-import Plot from "react-plotly.js";
-import { analyzeDataset, fetchInvestigations, saveInvestigation, uploadCsv } from "./api";
-import type { AnalysisResult, DatasetInfo, SavedInvestigation } from "./types";
+import { useEffect, useRef, useState } from "react";
+import {
+  Layers3,
+  Upload,
+  Download,
+  Bookmark,
+  History,
+  Settings2,
+  ArrowRight,
+  ArrowDownRight,
+  CheckCircle2,
+  X,
+  Printer,
+  Trash2,
+  Database,
+  Search,
+} from "lucide-react";
+import Papa from "papaparse";
+import sample from "../../sample-data/sample_classification.csv?raw";
+import {
+  allErrorsCSV,
+  analyze,
+  parseCSV,
+  type Dataset,
+  type Mapping,
+} from "./engine";
+import {
+  uploadCsv,
+  analyzeDataset,
+  saveInvestigation,
+  fetchInvestigations,
+} from "./api";
+import type { AnalysisResult, Metrics } from "./types";
 
-function percent(value: number) { return `${(value * 100).toFixed(1)}%`; }
-
-export default function App() {
-  const [dataset, setDataset] = useState<DatasetInfo | null>(null);
-  const [result, setResult] = useState<AnalysisResult | null>(null);
-  const [actual, setActual] = useState("");
-  const [predicted, setPredicted] = useState("");
-  const [comparison, setComparison] = useState("");
-  const [sliceColumn, setSliceColumn] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-  const [history, setHistory] = useState<SavedInvestigation[]>([]);
-  const [investigationName, setInvestigationName] = useState("Initial investigation");
-
-  const featureColumns = useMemo(
-    () => dataset?.columns.filter(c => c !== actual && c !== predicted && c !== comparison) ?? [],
-    [dataset, actual, predicted, comparison]
-  );
-
-  async function refreshHistory() {
-    try { setHistory(await fetchInvestigations()); } catch { /* API may not be running yet */ }
+const api = Boolean(import.meta.env.VITE_API_BASE_URL);
+const example = parseCSV(sample, "sample_classification.csv");
+const initial = {
+  truth: "actual",
+  model: "predicted",
+  other: "second_model_prediction",
+  group: "region",
+};
+const tabs = ["Overview", "Classes", "Slices", "Errors", "Compare"];
+const roles = {
+  truth: "Actual label",
+  model: "Prediction",
+  other: "Compare with",
+  group: "Slice by",
+};
+const pct = (x: number) => (100 * x).toFixed(1) + "%";
+const ci = (m: Pick<Metrics, "accuracy_ci95">) =>
+  m.accuracy_ci95?.map(pct).join(" – ") || "Unavailable";
+const key = "failure-atlas.reports.v2";
+type Report = AnalysisResult & {
+  mapping?: Mapping;
+  created?: string;
+  engine?: string;
+};
+type Entry = { name: string; summary: Report };
+function read(): Entry[] {
+  try {
+    return JSON.parse(localStorage.getItem(key) || "[]");
+  } catch {
+    return [];
   }
-  useEffect(() => { void refreshHistory(); }, []);
-
-  async function onUpload(file?: File) {
-    if (!file) return;
-    setBusy(true); setMessage(""); setResult(null);
-    try {
-      const uploaded = await uploadCsv(file);
-      setDataset(uploaded);
-      const guessActual = uploaded.columns.find(c => ["actual", "actual_label", "y_true", "target"].includes(c.toLowerCase())) || uploaded.columns[0];
-      const guessPredicted = uploaded.columns.find(c => ["predicted", "prediction", "y_pred", "model_prediction"].includes(c.toLowerCase())) || uploaded.columns[1] || uploaded.columns[0];
-      setActual(guessActual);
-      setPredicted(guessPredicted);
-      setComparison("");
-      setSliceColumn("");
-      setMessage(`Loaded ${uploaded.row_count.toLocaleString()} rows from ${uploaded.filename}. Select the label columns and run the investigation.`);
-    } catch (error) { setMessage(error instanceof Error ? error.message : "Upload failed."); }
-    finally { setBusy(false); }
-  }
-
-  async function runAnalysis() {
-    if (!dataset || !actual || !predicted) return;
-    setBusy(true); setMessage("");
-    try {
-      const analyzed = await analyzeDataset({
-        dataset_id: dataset.dataset_id, actual_column: actual, predicted_column: predicted,
-        ...(comparison ? { comparison_column: comparison } : {}),
-        ...(sliceColumn ? { slice_column: sliceColumn } : {}),
-      });
-      setResult(analyzed);
-      setMessage("Investigation completed. Review sample counts and limitations before interpreting slice differences.");
-    } catch (error) { setMessage(error instanceof Error ? error.message : "Analysis failed."); }
-    finally { setBusy(false); }
-  }
-
-  async function onSave() {
-    if (!result) return;
-    setBusy(true);
-    try {
-      await saveInvestigation(investigationName.trim() || "Untitled investigation", result);
-      setMessage("Investigation summary saved.");
-      await refreshHistory();
-    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not save investigation."); }
-    finally { setBusy(false); }
-  }
-
-  const metrics = result?.metrics;
-  return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand-mark">MF</div>
-        <div className="brand-copy"><strong>MODEL-FAILURE</strong><span>ATLAS / WORKBENCH</span></div>
-        <div className="side-label">WORKSPACE</div>
-        <a className="nav-item active"> <span>◫</span> Investigation</a>
-        <a className="nav-item" href="#history"><span>◷</span> Saved investigations</a>
-        <div className="sidebar-bottom"><span className="status-dot" /> LOCAL WORKSPACE <small>v1.0.0</small></div>
-      </aside>
-
-      <main className="main-content">
-        <header className="topbar">
-          <div><div className="eyebrow">MODEL QUALITY / INVESTIGATION</div><h1>Failure investigation</h1></div>
-          <div className="top-status"><span className="status-dot" /> ANALYSIS ENVIRONMENT</div>
-        </header>
-
-        <section className="intro">
-          <div><div className="eyebrow">EXPLAINABLE EVALUATION WORKBENCH</div>
-            <h2>Look beyond the score.</h2>
-            <p>Find where your model struggles, inspect its mistakes, and compare performance across data groups.</p>
-          </div>
-          <div className="intro-symbol">⌁</div>
-        </section>
-
-        <section className="panel upload-panel">
-          <div className="section-heading"><div><span className="step">01</span><h3>Dataset ingestion</h3></div><span className="muted">CSV · UTF-8 · MAX 10 MB</span></div>
-          <label className="dropzone">
-            <input type="file" accept=".csv,text/csv" onChange={e => void onUpload(e.target.files?.[0])} />
-            <span className="upload-icon">↑</span>
-            <strong>{dataset ? "Replace dataset" : "Upload labelled dataset"}</strong>
-            <span>Choose a CSV containing features, actual labels and model predictions</span>
-            <em>Browse CSV file</em>
-          </label>
-          {dataset && <div className="dataset-meta">
-            <strong>{dataset.filename}</strong><span>{dataset.row_count.toLocaleString()} rows</span><span>{dataset.column_count} columns</span>
-          </div>}
-          {dataset && Object.keys(dataset.missing_values).length > 0 &&
-            <div className="notice warning">Missing feature values detected: {Object.entries(dataset.missing_values).map(([k,v]) => `${k}: ${v}`).join(" · ")}. Label columns must be complete.</div>}
-        </section>
-
-        {dataset && <section className="panel">
-          <div className="section-heading"><div><span className="step">02</span><h3>Configure evaluation</h3></div><span className="muted">SELECT COLUMNS</span></div>
-          <div className="config-grid">
-            <label>Actual label column<select value={actual} onChange={e => setActual(e.target.value)}>{dataset.columns.map(c => <option key={c}>{c}</option>)}</select></label>
-            <label>Prediction column<select value={predicted} onChange={e => setPredicted(e.target.value)}>{dataset.columns.map(c => <option key={c}>{c}</option>)}</select></label>
-            <label>Compare with (optional)<select value={comparison} onChange={e => setComparison(e.target.value)}><option value="">No comparison</option>{dataset.columns.filter(c => c !== actual && c !== predicted).map(c => <option key={c}>{c}</option>)}</select></label>
-            <label>Investigate slices by<select value={sliceColumn} onChange={e => setSliceColumn(e.target.value)}><option value="">No slice analysis</option>{featureColumns.map(c => <option key={c}>{c}</option>)}</select></label>
-          </div>
-          <button className="primary-button" disabled={busy || actual === predicted} onClick={() => void runAnalysis()}>{busy ? "Working…" : "Run investigation →"}</button>
-          {actual === predicted && <span className="inline-error">Actual and prediction columns must be different.</span>}
-        </section>}
-
-        {message && <div className="message" role="status">{message}</div>}
-
-        {result && metrics && <>
-          <div className="results-heading"><div><div className="eyebrow">INVESTIGATION OUTPUT</div><h2>Performance overview</h2></div><span className="result-tag">ANALYSIS COMPLETE</span></div>
-          <section className="metric-grid">
-            <Metric label="ACCURACY" value={percent(metrics.accuracy)} detail={`${metrics.sample_count.toLocaleString()} evaluated rows`} />
-            <Metric label="PRECISION · WEIGHTED" value={percent(metrics.precision_weighted)} detail="Weighted by class support" />
-            <Metric label="RECALL · WEIGHTED" value={percent(metrics.recall_weighted)} detail="Weighted by class support" />
-            <Metric label="F1 SCORE · WEIGHTED" value={percent(metrics.f1_weighted)} detail="Weighted harmonic mean" />
-          </section>
-
-          {result.comparison && <section className="panel">
-            <div className="section-heading"><div><span className="step">03</span><h3>Model comparison</h3></div><span className="muted">SAME LABELLED ROWS</span></div>
-            <div className="comparison-grid">
-              <div><span>{result.comparison.primary_name}</span><strong>{percent(result.comparison.primary.accuracy)}</strong><small>Accuracy</small></div>
-              <div><span>{result.comparison.comparison_name}</span><strong>{percent(result.comparison.comparison.accuracy)}</strong><small>Accuracy</small></div>
-              <div><span>ACCURACY DIFFERENCE</span><strong>{((result.comparison.comparison.accuracy - result.comparison.primary.accuracy) * 100).toFixed(1)} pp</strong><small>Comparison model minus primary</small></div>
-            </div>
-          </section>}
-
-          {result.slices.length > 0 && <section className="panel">
-            <div className="section-heading"><div><span className="step">04</span><h3>Data slice investigation</h3></div><span className="muted">FEATURE: {sliceColumn.toUpperCase()}</span></div>
-            <p className="panel-description">Groups are sorted by lowest observed accuracy. Small sample sizes can make these estimates unstable.</p>
-            <div className="chart-wrap"><Plot data={[{type:"bar", x:result.slices.map(s=>s.slice), y:result.slices.map(s=>s.accuracy*100), marker:{color:"#6b8cff"}, text:result.slices.map(s=>`${percent(s.accuracy)} · n=${s.sample_count}`), textposition:"outside", cliponaxis:false}]} layout={{autosize:true, height:300, margin:{l:48,r:20,t:25,b:80}, paper_bgcolor:"rgba(0,0,0,0)", plot_bgcolor:"rgba(0,0,0,0)", font:{color:"#aeb9d0"}, yaxis:{title:"Accuracy (%)", range:[0,110], gridcolor:"#273149"}, xaxis:{tickangle:-20, gridcolor:"rgba(0,0,0,0)"}}} config={{displayModeBar:false,responsive:true}} style={{width:"100%"}} /></div>
-            <div className="table-scroll"><table><thead><tr><th>SLICE</th><th>ROWS</th><th>ACCURACY</th><th>ERRORS</th><th>F1 WEIGHTED</th></tr></thead><tbody>{result.slices.map(s=><tr key={s.slice}><td>{s.slice}</td><td>{s.sample_count}</td><td>{percent(s.accuracy)}</td><td>{s.error_count}</td><td>{percent(s.f1_weighted)}</td></tr>)}</tbody></table></div>
-          </section>}
-
-          <section className="panel">
-            <div className="section-heading"><div><span className="step">05</span><h3>Failure example explorer</h3></div><span className="error-count">{result.error_count} INCORRECT PREDICTIONS</span></div>
-            {result.error_count === 0 ? <div className="empty-state">No incorrect predictions found in this dataset.</div> :
-              <div className="table-scroll"><table><thead><tr><th>CSV ROW</th><th>ACTUAL</th><th>PREDICTED</th><th>FEATURE VALUES</th></tr></thead><tbody>{result.errors.map((e,i)=><tr key={`${e.row_number}-${i}`}><td>#{e.row_number}</td><td><span className="label-chip">{e.actual}</span></td><td><span className="label-chip bad">{e.predicted}</span></td><td className="feature-cell">{Object.entries(e.features).map(([k,v])=>`${k}: ${v ?? "—"}`).join(" · ")}</td></tr>)}</tbody></table></div>}
-            {result.error_count > result.error_display_limit && <p className="muted">Showing the first {result.error_display_limit} errors. Total errors: {result.error_count}.</p>}
-          </section>
-
-          <section className="panel save-panel">
-            <div><div className="eyebrow">REPRODUCIBILITY</div><h3>Save this investigation</h3><p className="panel-description">Store the evaluation summary and findings in the local database.</p></div>
-            <div className="save-controls"><input value={investigationName} onChange={e=>setInvestigationName(e.target.value)} maxLength={160} aria-label="Investigation name" /><button className="primary-button" disabled={busy || !investigationName.trim()} onClick={()=>void onSave()}>Save investigation</button></div>
-          </section>
-          <div className="notice">{result.interpretation_note}</div>
-          {Object.keys(result.missing_feature_values).length > 0 && <div className="notice warning">Missing values in feature columns: {JSON.stringify(result.missing_feature_values)}. These rows are excluded only from a slice when the selected slice feature is missing; overall metrics use all rows.</div>}
-        </>}
-
-        <section className="panel history-panel" id="history">
-          <div className="section-heading"><div><span className="step">↺</span><h3>Saved investigations</h3></div><button className="text-button" onClick={()=>void refreshHistory()}>Refresh</button></div>
-          {history.length === 0 ? <div className="empty-state">No saved investigations yet. Run an analysis and save it to build your history.</div> :
-            <div className="table-scroll"><table><thead><tr><th>NAME</th><th>DATASET</th><th>ACCURACY</th><th>SAVED</th></tr></thead><tbody>{history.map(item=><tr key={item.id}><td>{item.name}</td><td>{item.dataset_name}</td><td>{percent(item.summary.metrics.accuracy)}</td><td>{item.created_at ? new Date(item.created_at).toLocaleString() : "—"}</td></tr>)}</tbody></table></div>}
-        </section>
-        <footer>MODEL-FAILURE ATLAS <span>INVESTIGATE WITH EVIDENCE · NOT ASSUMPTIONS</span></footer>
-      </main>
-    </div>
-  );
+}
+function download(name: string, text: string, type: string) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function guess(cols: string[]): Mapping {
+  const truth =
+    cols.find((c) => /^(actual|true|truth|label|target|y_true)$/i.test(c)) ||
+    cols[0];
+  const model =
+    cols.find((c) => c !== truth && /pred|model/i.test(c)) ||
+    cols.find((c) => c !== truth)!;
+  return { truth, model, other: "", group: "" };
 }
 
-function Metric({label,value,detail}:{label:string;value:string;detail:string}) {
-  return <article className="metric-card"><span>{label}</span><strong>{value}</strong><small>{detail}</small></article>;
+export default function App() {
+  const [data, setData] = useState(example),
+    [map, setMap] = useState(initial);
+  const [report, setReport] = useState<Report>(() => ({
+    ...analyze(example, initial),
+    mapping: initial,
+    engine: "Browser",
+    created: new Date().toISOString(),
+  }));
+  const [source, remember] = useState({ data: example, map: initial });
+  const [tab, go] = useState(0),
+    [panel, open] = useState(""),
+    [message, notify] = useState("");
+  const [snapshot, locked] = useState(false);
+  const [saved, setSaved] = useState<Entry[]>([]),
+    [name, rename] = useState("");
+  const [query, search] = useState(""),
+    [pair, filter] = useState<string[]>([]);
+  const [busy, wait] = useState(false);
+  const input = useRef<HTMLInputElement>(null),
+    dialog = useRef<HTMLDialogElement>(null);
+  const r = report,
+    m = r.metrics,
+    c = r.comparison,
+    test = c?.paired_test;
+  const config = r.mapping;
+  const visible = r.errors.filter(
+    (e) =>
+      (!pair.length || (e.actual === pair[0] && e.predicted === pair[1])) &&
+      JSON.stringify(e).toLowerCase().includes(query.toLowerCase()),
+  );
+  function configure() {
+    if (snapshot) {
+      input.current?.click();
+      return;
+    }
+    setData(source.data);
+    setMap(source.map);
+    show("Configure analysis");
+  }
+  function navigate(i: number) {
+    go(i);
+    filter([]);
+    search("");
+    notify("");
+  }
+  function show(value: string) {
+    notify("");
+    open(value);
+  }
+  useEffect(() => {
+    if (panel) dialog.current?.showModal();
+    else dialog.current?.close();
+  }, [panel]);
+  function display(result: Report, archived = false) {
+    locked(archived);
+    setReport(result);
+    navigate(0);
+    show("");
+  }
+  async function load(file: File) {
+    try {
+      if (!/\.csv$/i.test(file.name) || file.size > 10 * 1024 * 1024)
+        throw Error("Choose a UTF-8 CSV up to 10 MB.");
+      const d = parseCSV(
+        new TextDecoder("utf-8", { fatal: true }).decode(
+          await file.arrayBuffer(),
+        ),
+        file.name,
+      );
+      setData(d);
+      setMap(guess(d.cols));
+      show("Configure analysis");
+    } catch (e) {
+      notify(String(e));
+    }
+  }
+  async function run() {
+    wait(true);
+    notify("");
+    try {
+      let result = analyze(data, map);
+      if (api) {
+        const f = new File(
+          [Papa.unparse([data.cols, ...data.rows])],
+          data.name,
+          { type: "text/csv" },
+        );
+        const info = await uploadCsv(f);
+        result = await analyzeDataset({
+          dataset_id: info.dataset_id,
+          actual_column: map.truth,
+          predicted_column: map.model,
+          comparison_column: map.other || undefined,
+          slice_column: map.group || undefined,
+        });
+      }
+      remember({ data, map });
+      display({
+        ...result,
+        mapping: map,
+        created: new Date().toISOString(),
+        engine: api ? "Python API" : "Browser",
+      });
+    } catch (e) {
+      notify(String(e));
+    } finally {
+      wait(false);
+    }
+  }
+  async function save() {
+    if (!name.trim() || busy) return;
+    wait(true);
+    try {
+      if (api) await saveInvestigation(name.trim(), r);
+      else
+        localStorage.setItem(
+          key,
+          JSON.stringify([{ name: name.trim(), summary: r }, ...read()]),
+        );
+      show("");
+      notify("Saved to investigations.");
+    } catch {
+      notify("Save failed. Check available storage or export JSON.");
+    } finally {
+      wait(false);
+    }
+  }
+  async function history() {
+    try {
+      setSaved(api ? await fetchInvestigations() : read());
+      show("Investigations");
+    } catch (e) {
+      notify(String(e));
+    }
+  }
+  function exportRows() {
+    const cols = Object.keys(visible[0].features);
+    const rows = visible.map((e) => [
+      e.row_number,
+      e.actual,
+      e.predicted,
+      ...cols.map((k) => e.features[k]),
+    ]);
+    download(
+      "errors.csv",
+      Papa.unparse([["record", "actual", "predicted", ...cols], ...rows], {
+        escapeFormulae: true,
+      }),
+      "text/csv",
+    );
+  }
+  function useExample() {
+    remember({ data: example, map: initial });
+    setData(example);
+    setMap(initial);
+    display({
+      ...analyze(example, initial),
+      mapping: initial,
+      engine: "Browser",
+      created: new Date().toISOString(),
+    });
+  }
+  const controls = (
+    <>
+      <button onClick={() => input.current?.click()} className="primary">
+        <Upload />
+        Import CSV
+      </button>
+    </>
+  );
+  const worst = r.slices[0];
+  const errorPct = r.error_count / m.sample_count;
+  return (
+    <>
+      <header>
+        <div className="wrap top">
+          <div className="brand">
+            <Layers3 />
+            Model Failure Atlas
+          </div>
+          <span className="status">
+            {api ? "API mode" : "In-browser analysis"}
+          </span>
+          <button onClick={useExample}>Example</button>
+          <button onClick={history}>
+            <History />
+            Investigations
+          </button>
+          {controls}
+        </div>
+      </header>
+      <input
+        hidden
+        ref={input}
+        type="file"
+        accept=".csv"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) load(f);
+          e.target.value = "";
+        }}
+      />
+      <main className="wrap">
+        <div className="hero">
+          <div>
+            <small>Classification / {r.engine || "Saved analysis"}</small>
+            <h1>Model performance</h1>
+            <p className="filename">
+              <Database />
+              {r.dataset_name} · {m.sample_count.toLocaleString()} rows ·{" "}
+              {m.labels.length} classes
+            </p>
+          </div>
+          <div className="actions">
+            <button onClick={() => configure()}>
+              <Settings2 />
+              {snapshot ? "Import to reanalyze" : "Configure"}
+            </button>
+            <button
+              onClick={() => {
+                rename(r.dataset_name.replace(/\.csv$/i, "").slice(0, 130));
+                show("Save investigation");
+              }}
+            >
+              <Bookmark />
+              Save
+            </button>
+            <button onClick={() => show("Export report")}>
+              <Download />
+              Export
+            </button>
+          </div>
+        </div>
+        {message && !panel && (
+          <div className="notice" role="status">
+            {message}
+            <button onClick={() => notify("")}>
+              <X />
+            </button>
+          </div>
+        )}
+        <div className="stats">
+          <article className="accuracy">
+            <small>Accuracy</small>
+            <strong>{pct(m.accuracy)}</strong>
+            <p>95% CI · {ci(m)}</p>
+          </article>
+          <article>
+            <small>Incorrect predictions</small>
+            <strong className="orange">{r.error_count.toLocaleString()}</strong>
+            <p>{pct(errorPct)} error rate</p>
+          </article>
+          <article>
+            <small>Weighted F1</small>
+            <strong>{pct(m.f1_weighted)}</strong>
+            <p>Precision · {pct(m.precision_weighted)}</p>
+          </article>
+          <article>
+            <small>Weighted recall</small>
+            <strong>{pct(m.recall_weighted)}</strong>
+            <p>{m.sample_count - r.error_count} correct predictions</p>
+          </article>
+        </div>
+        <nav>
+          {tabs.map((t, i) => (
+            <button
+              key={t}
+              aria-pressed={tab === i}
+              onClick={() => navigate(i)}
+            >
+              {t}
+              {i === 3 && <b>{r.error_count}</b>}
+            </button>
+          ))}
+        </nav>
+        <div className="views" key={tab}>
+          {(tab === 0 || tab === 1) && (
+            <article className="matrix">
+              <h2>Confusion matrix</h2>
+              <p>Rows show actual labels. Columns show predictions.</p>
+              <div className="scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>
+                        Actual <ArrowDownRight />
+                      </th>
+                      {m.labels.map((l) => (
+                        <th key={l}>{l}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {m.confusion_matrix.map((row, i) => (
+                      <tr key={i}>
+                        <th>{m.labels[i]}</th>
+                        {row.map((n, j) => (
+                          <td key={j}>
+                            <button
+                              className={i === j ? "right" : "wrong"}
+                              disabled={!n || i === j}
+                              style={
+                                {
+                                  color:
+                                    i === j && n < 0.65 * Math.max(1, ...row)
+                                      ? "#08463e"
+                                      : undefined,
+                                  textShadow:
+                                    i === j && n < 0.65 * Math.max(1, ...row)
+                                      ? "none"
+                                      : undefined,
+                                  "--shade":
+                                    0.06 + (0.84 * n) / Math.max(1, ...row),
+                                } as React.CSSProperties
+                              }
+                              aria-label={
+                                m.labels[i] +
+                                " predicted as " +
+                                m.labels[j] +
+                                ": " +
+                                n
+                              }
+                              onClick={() => {
+                                navigate(3);
+                                filter([m.labels[i], m.labels[j]]);
+                              }}
+                            >
+                              {n}
+                            </button>
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="legend">
+                <i /> Correct <i /> Incorrect · Select an error cell to inspect
+                rows
+              </p>
+            </article>
+          )}
+          {(tab === 0 || tab === 2) && (
+            <article className="groups">
+              <div className="row">
+                <h2>Slice accuracy</h2>
+                <small>{config?.group}</small>
+              </div>
+              <p>Lowest accuracy first · sample size in brackets</p>
+              {!worst && (
+                <button onClick={() => configure()}>
+                  Choose a slice feature
+                </button>
+              )}
+              {r.slices.slice(0, tab === 0 ? 5 : undefined).map((s, i) => (
+                <div className="bar" key={i}>
+                  <div className="row">
+                    <span>
+                      {s.slice} <em>({s.sample_count})</em>
+                    </span>
+                    <b>{pct(s.accuracy)}</b>
+                  </div>
+                  <div className="rail">
+                    <div style={{ width: pct(s.accuracy) }} />
+                  </div>
+                  {tab === 2 && (
+                    <p>
+                      {s.error_count} errors · 95% CI {ci(s)} · Weighted F1{" "}
+                      {pct(s.f1_weighted)}
+                    </p>
+                  )}
+                </div>
+              ))}
+              {worst && tab === 0 && (
+                <button className="link" onClick={() => navigate(2)}>
+                  Inspect all {r.slices.length} slices <ArrowRight />
+                </button>
+              )}
+              {tab === 2 && (
+                <p>
+                  {r.interpretation_note}{" "}
+                  {r.missing_feature_values[config?.group || ""] || 0} missing
+                  feature values excluded.
+                </p>
+              )}
+            </article>
+          )}
+          {tab === 1 && (
+            <article>
+              <h2>Class breakdown</h2>
+              <p>
+                Support counts true examples. Undefined scores display as zero.
+              </p>
+              <div className="scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      {["Class", "Precision", "Recall", "F1", "Support"].map(
+                        (t) => (
+                          <th key={t}>{t}</th>
+                        ),
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {m.per_class?.map((z) => (
+                      <tr key={z.label}>
+                        <th>{z.label}</th>
+                        <td>{pct(z.precision)}</td>
+                        <td>{pct(z.recall)}</td>
+                        <td>{pct(z.f1)}</td>
+                        <td>{z.support}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </article>
+          )}
+          {tab === 3 && (
+            <article>
+              <div className="row">
+                <h2>Incorrect predictions</h2>
+                <button disabled={!visible.length} onClick={exportRows}>
+                  <Download />
+                  Filtered CSV
+                </button>
+                {!snapshot && (
+                  <button
+                    disabled={!r.error_count}
+                    onClick={() =>
+                      download(
+                        "all-errors.csv",
+                        allErrorsCSV(source.data, source.map),
+                        "text/csv",
+                      )
+                    }
+                  >
+                    <Download />
+                    All errors ({r.error_count})
+                  </button>
+                )}
+              </div>
+              <p>
+                {visible.length} matches in the first {r.errors.length} of{" "}
+                {r.error_count} errors. Record numbers include the header.
+              </p>
+              <div className="actions">
+                <label className="search">
+                  <Search />
+                  <input
+                    placeholder="Search records"
+                    value={query}
+                    onChange={(e) => search(e.target.value)}
+                  />
+                </label>
+                {!!pair.length && (
+                  <button onClick={() => filter([])}>
+                    {pair.join(" → ")} <X />
+                  </button>
+                )}
+              </div>
+              {!visible.length ? (
+                <p>No matching errors in this preview.</p>
+              ) : (
+                <div className="scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        {[
+                          "Record",
+                          "Actual",
+                          "Predicted",
+                          ...Object.keys(visible[0].features),
+                        ].map((k, i) => (
+                          <th key={i}>{k}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visible.map((e) => (
+                        <tr key={e.row_number}>
+                          <td>{e.row_number}</td>
+                          <td>{e.actual}</td>
+                          <td className="orange">{e.predicted}</td>
+                          {Object.values(e.features).map((v, i) => (
+                            <td key={i}>{v ?? "—"}</td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </article>
+          )}
+          {(tab === 4 || tab === 0) && (
+            <article className="wide">
+              <div className="row">
+                <h2>Model comparison</h2>
+                {tab === 0 && c && (
+                  <button className="link" onClick={() => navigate(4)}>
+                    Paired test <ArrowRight />
+                  </button>
+                )}
+              </div>
+              {!c ? (
+                <button onClick={() => configure()}>
+                  Choose a second prediction column
+                </button>
+              ) : (
+                <>
+                  <div className="scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Prediction column</th>
+                          <th>Accuracy</th>
+                          <th>Precision</th>
+                          <th>Recall</th>
+                          <th>F1</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {[c.primary, c.comparison].map((v, i) => (
+                          <tr key={i}>
+                            <th>{i ? c.comparison_name : c.primary_name}</th>
+                            {[
+                              v.accuracy,
+                              v.precision_weighted,
+                              v.recall_weighted,
+                              v.f1_weighted,
+                            ].map((x, j) => (
+                              <td key={j}>{pct(x)}</td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {tab === 4 && test && (
+                    <div className="test">
+                      <h3>
+                        Exact McNemar test · p{" "}
+                        {test.p_value < 0.000001
+                          ? "< 0.000001"
+                          : "= " + test.p_value.toPrecision(5)}
+                      </h3>
+                      <p>
+                        Only {c.primary_name} correct:{" "}
+                        {test.primary_only_correct}. Only {c.comparison_name}{" "}
+                        correct: {test.comparison_only_correct}.
+                      </p>
+                      <p>
+                        {test.interpretation} {test.caution}
+                      </p>
+                    </div>
+                  )}
+                </>
+              )}
+            </article>
+          )}
+        </div>
+        <footer>
+          Model Failure Atlas ·{" "}
+          {api
+            ? "Files sent to your configured API"
+            : "CSV processing stays in this browser"}{" "}
+          · {config?.truth} → {config?.model}
+        </footer>
+      </main>
+      <dialog
+        ref={dialog}
+        onCancel={(e) => {
+          if (busy) e.preventDefault();
+          else show("");
+        }}
+      >
+        <div className="row">
+          <h2>{panel}</h2>
+          <button disabled={busy} aria-label="Close" onClick={() => show("")}>
+            <X />
+          </button>
+        </div>
+        {panel === "Configure analysis" && (
+          <>
+            <p>
+              {data.name} · {data.rows.length} rows. Select distinct columns.
+            </p>
+            {(Object.keys(roles) as (keyof Mapping)[]).map((k) => (
+              <label key={k}>
+                {roles[k]}
+                <select
+                  disabled={busy}
+                  value={map[k]}
+                  onChange={(e) => setMap({ ...map, [k]: e.target.value })}
+                >
+                  {(k === "other" || k === "group") && (
+                    <option value="">None</option>
+                  )}
+                  {data.cols.map((col) => (
+                    <option key={col}>{col}</option>
+                  ))}
+                </select>
+              </label>
+            ))}
+            <button disabled={busy} className="primary" onClick={run}>
+              {busy
+                ? "Analyzing…"
+                : api
+                  ? "Send to API and analyze"
+                  : "Run analysis"}
+              <ArrowRight />
+            </button>
+          </>
+        )}
+        {panel === "Save investigation" && (
+          <>
+            <p>
+              Includes up to 200 incorrect rows and feature values. Save only
+              data you can store {api ? "on this server" : "in this browser"}.
+            </p>
+            <input
+              aria-label="Investigation name"
+              value={name}
+              maxLength={160}
+              onChange={(e) => rename(e.target.value)}
+            />
+            <button
+              disabled={!name.trim() || busy}
+              onClick={save}
+              className="primary"
+            >
+              <CheckCircle2 />
+              Save report
+            </button>
+          </>
+        )}
+        {panel === "Investigations" && (
+          <>
+            {!saved.length && <p>No saved reports yet.</p>}
+            {saved.map((entry, i) => (
+              <div key={i} className="row">
+                <button onClick={() => display(entry.summary, true)}>
+                  {entry.name} · {pct(entry.summary.metrics.accuracy)}
+                </button>
+                {!api && (
+                  <button
+                    aria-label="Delete report"
+                    onClick={() => {
+                      if (confirm("Delete this saved report?")) {
+                        const next = saved.filter((_, j) => j !== i);
+                        localStorage.setItem(key, JSON.stringify(next));
+                        setSaved(next);
+                      }
+                    }}
+                  >
+                    <Trash2 />
+                  </button>
+                )}
+              </div>
+            ))}
+            <p>
+              Saved reports are snapshots. Import the original CSV again to
+              change column settings.
+            </p>
+          </>
+        )}
+        {panel === "Export report" && (
+          <>
+            <p>
+              The JSON report contains the analysis and error preview. Print
+              saves the current view as PDF through your browser.
+            </p>
+            <button
+              onClick={() =>
+                download(
+                  "investigation.json",
+                  JSON.stringify(r, null, 2),
+                  "application/json",
+                )
+              }
+            >
+              <Download />
+              Download JSON
+            </button>
+            <button
+              onClick={() => {
+                show("");
+                setTimeout(() => window.print(), 100);
+              }}
+            >
+              <Printer />
+              Print current view
+            </button>
+            <button onClick={() => download(example.name, sample, "text/csv")}>
+              Download example CSV
+            </button>
+          </>
+        )}
+        {message && <p role="alert">{message}</p>}
+      </dialog>
+    </>
+  );
 }

@@ -1,15 +1,18 @@
-# Deployment plan
+# Run and publish
 
-This first release is intended to run locally before public deployment.
+## Browser mode
 
-## Recommended next deployment sequence
+Use Node.js 22.18 or newer. From frontend, run `npm ci`, `npm test`, `npm run build` and `npm run preview`. Keep VITE_API_BASE_URL unset. The example CSV and dependencies are bundled during the build. The public site serves only the contents of frontend/dist from the root of the gh-pages branch. Vite uses relative asset paths.
 
-1. Push the repository to GitHub and verify the CI workflow.
-2. Deploy the FastAPI backend to a Python hosting service.
-3. Configure a managed PostgreSQL database and set `DATABASE_URL`.
-4. Configure `ALLOWED_ORIGINS` to the exact deployed frontend origin.
-5. Deploy the React frontend as a static site with `VITE_API_BASE_URL` pointing to the backend.
-6. Replace in-memory dataset storage with durable, access-controlled storage before accepting real user datasets.
-7. Add authentication, rate limits, request logging, retention and deletion controls before public multi-user use.
+To update the existing site, copy index.html and assets from a fresh production build to a separate checkout of gh-pages. Review the diff and push that branch. Never place the Git checkout inside dist, which Vite cleans on build. Verify CSV import, matrix drill-down, export and mobile layout after deployment.
 
-Do not expose the local demo publicly with sensitive datasets. The current backend has no authentication and uses process-local dataset sessions.
+## Optional local API
+
+Use Python 3.12 and follow backend/README.md. Run the server on 127.0.0.1:8000. In a second PowerShell terminal under frontend, run:
+
+```powershell
+$env:VITE_API_BASE_URL = "http://127.0.0.1:8000"
+npm run dev
+```
+
+Use Configure and run analysis to send the selected data to FastAPI. The initial bundled example runs in the browser. API mode sends normalized CSV records and saves investigation summaries on the configured server. The API has no user isolation and should stay on a trusted machine. Restarting it clears staged datasets but preserves SQLite reports. Run `python -m pytest -q` in backend to test it.

@@ -36,3 +36,5 @@ The application assumes each CSV row contains the actual label and prediction(s)
 ## Privacy
 
 Do not upload personal, confidential, regulated or otherwise sensitive data to a hosted demo unless you have authorization and the deployment has appropriate controls.
+
+The label union is limited to 50 classes for each model. Use distinct columns for each role. Non-numeric slice columns allow up to 100 categories. Labels are trimmed and case-sensitive. Literal NA and leading zeros are preserved.
